@@ -78,6 +78,10 @@ gh-actions-monitor pr-checks 389 \
 - supports a soft deadline for “something looks wrong; re-check now”
 - supports a hard timeout so it never waits forever
 
+## Operating tips
+
+See [`gh-actions-monitor/SKILL.md`](gh-actions-monitor/SKILL.md#operating-tips) for practical guidance on `actionlint`, bounded `gh` calls, stable job IDs, targeted reruns, and monitor log hygiene.
+
 ## Exit codes
 
 - `0` success
