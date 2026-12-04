@@ -21,7 +21,8 @@
 可选：
 
 - `timeout` 或 `gtimeout`，仅在设置 `GH_ACTIONS_MONITOR_TIMEOUT` 时需要
-- `tee`，仅在设置 `GH_ACTIONS_MONITOR_LOG` 时需要
+- `tee`，设置 `GH_ACTIONS_MONITOR_LOG` 或 `GH_ACTIONS_MONITOR_LOG_DIR` 时需要
+- `mktemp`，仅在设置 `GH_ACTIONS_MONITOR_LOG_DIR` 且未设置 `GH_ACTIONS_MONITOR_LOG` 时需要
 - `actionlint`，用于本地验证工作流
 - `shellcheck`，用于检查 POSIX 包装脚本
 
@@ -59,7 +60,7 @@ export PATH="$PWD/gh-actions-monitor:$PATH"
 gh-actions-monitor --help
 ```
 
-未设置任何可选环境变量时，包装脚本会查找 LuaJIT 或 Lua，并直接 `exec` Lua 工具。它不会调用 `timeout`、`gtimeout` 或 `tee`。
+未设置任何可选控制时，包装脚本会查找 LuaJIT 或 Lua，并直接 `exec` Lua 工具。它不会调用 `timeout`、`gtimeout`、`tee` 或 `mktemp`。
 
 ### 原始 Lua 逃生通道
 
@@ -106,18 +107,32 @@ gh-actions-monitor pr-checks 389 \
 GH_ACTIONS_MONITOR_TIMEOUT=1200 gh-actions-monitor run RUN_ID --repo OWNER/REPO
 ```
 
-`GH_ACTIONS_MONITOR_LOG` 将合并后的 stdout/stderr 通过 `tee` 写入文件，同时保留 Lua 工具的退出状态：
+`GH_ACTIONS_MONITOR_LOG` 将合并后的 stdout/stderr 通过 `tee` 写入显式指定的文件，同时保留 Lua 工具的退出状态：
 
 ```sh
 GH_ACTIONS_MONITOR_LOG=.tmp/logs/monitor_00.txt \
   gh-actions-monitor run RUN_ID --repo OWNER/REPO
 ```
 
-两项控制可以同时使用。如果请求的可选工具不可用，包装脚本会以状态 `5` 退出并给出明确错误，而不会静默忽略请求。
+`GH_ACTIONS_MONITOR_LOG_DIR` 是安全的全局 opt-in。未设置 `GH_ACTIONS_MONITOR_LOG` 时，包装脚本会创建目录，并使用 `mktemp` 为每次调用分配唯一文件，因此并发运行不会共用写入者。显式设置的 `GH_ACTIONS_MONITOR_LOG` 优先于目录。
+
+```sh
+GH_ACTIONS_MONITOR_LOG_DIR=.tmp/logs/gh-actions-monitor \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO
+```
+
+超时控制可以与两种日志模式中的任意一种组合使用。如果请求的可选工具不可用，包装脚本会以状态 `5` 退出并给出明确错误，而不会静默忽略请求。
 
 ### 生产环境日志模式
 
-将日志保存在已加入 gitignore 的 `.tmp/` 目录中，每条命令使用一个编号文件。包装脚本的内置日志功能可保留被监控命令的退出状态，无需 shell 管道：
+将日志保存在已加入 gitignore 的 `.tmp/` 目录中。对于全局或重复使用的工作流，将 `GH_ACTIONS_MONITOR_LOG_DIR` 指向目录，由包装脚本为每次调用创建唯一文件：
+
+```sh
+GH_ACTIONS_MONITOR_LOG_DIR=.tmp/logs/gh-actions-monitor \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200
+```
+
+需要有意指定单次命令的文件名时，继续使用 `GH_ACTIONS_MONITOR_LOG`：
 
 ```sh
 mkdir -p .tmp/logs/$(date +%Y%m%d_%H%M%S)
@@ -144,6 +159,24 @@ gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200 2>&1 \
 ```
 
 每个 clobber 文件递增后缀（`monitor_00.txt`、`monitor_01.txt`，依此类推）；不要让两个写入者共用同一个文件。
+
+### 渐进式披露与 shell 配置
+
+先不设置全局默认值，按命令 opt-in。启用全局默认值之前：
+
+1. 使用 `command -v` 检查运行时和计划使用的可选工具是否可用。
+2. 说明收益与风险：外部超时可以限制卡住的 `gh` 调用，但也可能终止合法的长运行；日志有助于交接，但可能包含仓库、分支和运行元数据。
+3. 编辑 shell 配置或安装缺失工具前必须先获得批准。
+
+获得批准后，以下 zsh 行会将包装脚本加入 `PATH`，启用 30 分钟外部超时，并将每次调用的日志保存在私有目录中：
+
+```zsh
+export PATH="$HOME/.config/opencode/skills/gh-actions-monitor/gh-actions-monitor:$PATH"
+export GH_ACTIONS_MONITOR_TIMEOUT=1800
+export GH_ACTIONS_MONITOR_LOG_DIR="$HOME/.local/state/gh-actions-monitor"
+```
+
+包装脚本会按需创建日志目录。`GH_ACTIONS_MONITOR_LOG` 仍可作为单命令覆盖选项。
 
 ## 语义
 
