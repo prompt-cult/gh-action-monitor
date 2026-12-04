@@ -57,11 +57,12 @@ Required:
 Optional:
 
 - `timeout` or `gtimeout`, only when `GH_ACTIONS_MONITOR_TIMEOUT` is set
-- `tee`, only when `GH_ACTIONS_MONITOR_LOG` is set
+- `tee`, when `GH_ACTIONS_MONITOR_LOG` or `GH_ACTIONS_MONITOR_LOG_DIR` is set
+- `mktemp`, only when `GH_ACTIONS_MONITOR_LOG_DIR` is set without `GH_ACTIONS_MONITOR_LOG`
 - `actionlint`, for workflow validation
 - `shellcheck`, for wrapper linting
 
-The wrapper prefers `luajit`, falls back to `lua`, and otherwise exits with status `5`. With neither optional environment variable set, it `exec`s the Lua tool directly without invoking `timeout`, `gtimeout`, or `tee`.
+The wrapper prefers `luajit`, falls back to `lua`, and otherwise exits with status `5`. With none of the three optional controls set, it `exec`s the Lua tool directly without invoking `timeout`, `gtimeout`, `tee`, or `mktemp`.
 
 `timeout` may be absent on macOS. Coreutils provides `gtimeout`, and may expose `timeout` through `libexec/gnubin`. Check `command -v timeout` and `command -v gtimeout`; obtain approval before installing anything.
 
@@ -81,7 +82,26 @@ GH_ACTIONS_MONITOR_LOG=.tmp/logs/monitor_00.txt \
   gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200
 ```
 
-Both variables may be set together. A requested but unavailable optional tool is an error; the wrapper does not silently ignore the request.
+For a safe global opt-in, set `GH_ACTIONS_MONITOR_LOG_DIR`. When `GH_ACTIONS_MONITOR_LOG` is unset, the wrapper creates the directory and uses `mktemp` to allocate a unique file per invocation, so concurrent runs never share a writer. An explicit `GH_ACTIONS_MONITOR_LOG` takes precedence.
+
+```sh
+GH_ACTIONS_MONITOR_LOG_DIR=.tmp/logs/gh-actions-monitor \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200
+```
+
+The timeout control can be combined with either logging mode. A requested but unavailable optional tool is an error; the wrapper does not silently ignore the request.
+
+## Progressive disclosure
+
+Start with per-command opt-in. Before proposing global defaults, check tool availability with `command -v`, explain that external timeouts can terminate long legitimate runs and that logs may contain repository or run metadata, and ask for approval before editing a shell profile or installing anything.
+
+After approval, the zsh defaults are:
+
+```zsh
+export PATH="$HOME/.config/opencode/skills/gh-actions-monitor/gh-actions-monitor:$PATH"
+export GH_ACTIONS_MONITOR_TIMEOUT=1800
+export GH_ACTIONS_MONITOR_LOG_DIR="$HOME/.local/state/gh-actions-monitor"
+```
 
 ## Raw Lua escape hatch
 
@@ -135,9 +155,14 @@ If the file is executable, this also works:
 
 ## Logging pattern
 
-Keep command output in the gitignored `.tmp/` directory. Use one numbered clobber file per command and never give one file two writers.
+Keep command output in the gitignored `.tmp/` directory. For repeated or global use, let the wrapper allocate a unique file per invocation:
 
-The wrapper's built-in logging preserves the monitored exit status without requiring `pipefail`:
+```sh
+GH_ACTIONS_MONITOR_LOG_DIR=.tmp/logs/gh-actions-monitor \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200
+```
+
+For a deliberate per-command filename, use `GH_ACTIONS_MONITOR_LOG`:
 
 ```sh
 mkdir -p .tmp/logs/$(date +%Y%m%d_%H%M%S)

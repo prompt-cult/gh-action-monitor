@@ -21,7 +21,8 @@ Required:
 Optional:
 
 - `timeout` or `gtimeout`, only when `GH_ACTIONS_MONITOR_TIMEOUT` is set
-- `tee`, only when `GH_ACTIONS_MONITOR_LOG` is set
+- `tee`, when `GH_ACTIONS_MONITOR_LOG` or `GH_ACTIONS_MONITOR_LOG_DIR` is set
+- `mktemp`, only when `GH_ACTIONS_MONITOR_LOG_DIR` is set without `GH_ACTIONS_MONITOR_LOG`
 - `actionlint`, for local workflow validation
 - `shellcheck`, for linting the POSIX wrapper
 
@@ -59,7 +60,7 @@ Then invoke the wrapper directly:
 gh-actions-monitor --help
 ```
 
-With neither optional environment variable set, the wrapper finds LuaJIT or Lua and `exec`s the Lua tool directly. It does not invoke `timeout`, `gtimeout`, or `tee`.
+With none of the three optional controls set, the wrapper finds LuaJIT or Lua and `exec`s the Lua tool directly. It does not invoke `timeout`, `gtimeout`, `tee`, or `mktemp`.
 
 ### Raw Lua escape hatch
 
@@ -106,18 +107,32 @@ gh-actions-monitor pr-checks 389 \
 GH_ACTIONS_MONITOR_TIMEOUT=1200 gh-actions-monitor run RUN_ID --repo OWNER/REPO
 ```
 
-`GH_ACTIONS_MONITOR_LOG` tees combined stdout/stderr to a file while preserving the Lua tool's exit status:
+`GH_ACTIONS_MONITOR_LOG` tees combined stdout/stderr to an explicit file while preserving the Lua tool's exit status:
 
 ```sh
 GH_ACTIONS_MONITOR_LOG=.tmp/logs/monitor_00.txt \
   gh-actions-monitor run RUN_ID --repo OWNER/REPO
 ```
 
-Both controls can be combined. If a requested optional tool is unavailable, the wrapper exits with status `5` and a clear error instead of silently dropping the requested behavior.
+`GH_ACTIONS_MONITOR_LOG_DIR` is the safe global opt-in. When `GH_ACTIONS_MONITOR_LOG` is unset, the wrapper creates the directory and uses `mktemp` to allocate a unique file for each invocation, so concurrent runs never share a writer. An explicit `GH_ACTIONS_MONITOR_LOG` takes precedence over the directory.
+
+```sh
+GH_ACTIONS_MONITOR_LOG_DIR=.tmp/logs/gh-actions-monitor \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO
+```
+
+The timeout control can be combined with either logging mode. If a requested optional tool is unavailable, the wrapper exits with status `5` and a clear error instead of silently dropping the requested behavior.
 
 ### Production logging pattern
 
-Keep logs in the gitignored `.tmp/` directory and use one numbered file per command. The wrapper's built-in logging preserves the monitored exit status without a shell pipeline:
+Keep logs in the gitignored `.tmp/` directory. For a global or repeated workflow, point `GH_ACTIONS_MONITOR_LOG_DIR` at a directory and let the wrapper create a unique file per invocation:
+
+```sh
+GH_ACTIONS_MONITOR_LOG_DIR=.tmp/logs/gh-actions-monitor \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200
+```
+
+For a deliberate per-command filename, keep using `GH_ACTIONS_MONITOR_LOG`:
 
 ```sh
 mkdir -p .tmp/logs/$(date +%Y%m%d_%H%M%S)
@@ -144,6 +159,24 @@ gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200 2>&1 \
 ```
 
 Increment the suffix for each clobber file (`monitor_00.txt`, `monitor_01.txt`, and so on); never give one file two writers.
+
+### Progressive disclosure and shell profiles
+
+Start without global defaults and opt in per command. Before enabling a global default:
+
+1. Check availability with `command -v` for the runtime and any optional tools you plan to use.
+2. Explain the benefit and risk: an external timeout bounds hung `gh` calls but can terminate a legitimately long run; logs improve handovers but may contain repository, branch, and run metadata.
+3. Ask for approval before editing a shell profile or installing a missing tool.
+
+After approval, these zsh lines enable the wrapper on `PATH`, a 30-minute external timeout, and private per-invocation logs:
+
+```zsh
+export PATH="$HOME/.config/opencode/skills/gh-actions-monitor/gh-actions-monitor:$PATH"
+export GH_ACTIONS_MONITOR_TIMEOUT=1800
+export GH_ACTIONS_MONITOR_LOG_DIR="$HOME/.local/state/gh-actions-monitor"
+```
+
+The wrapper creates the log directory as needed. `GH_ACTIONS_MONITOR_LOG` remains available as a per-command override.
 
 ## Semantics
 

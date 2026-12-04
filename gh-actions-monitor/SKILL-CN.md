@@ -57,11 +57,12 @@ gh-actions-monitor pr-checks 389 \
 可选：
 
 - `timeout` 或 `gtimeout`，仅在设置 `GH_ACTIONS_MONITOR_TIMEOUT` 时需要
-- `tee`，仅在设置 `GH_ACTIONS_MONITOR_LOG` 时需要
+- `tee`，设置 `GH_ACTIONS_MONITOR_LOG` 或 `GH_ACTIONS_MONITOR_LOG_DIR` 时需要
+- `mktemp`，仅在设置 `GH_ACTIONS_MONITOR_LOG_DIR` 且未设置 `GH_ACTIONS_MONITOR_LOG` 时需要
 - `actionlint`，用于验证工作流
 - `shellcheck`，用于检查包装脚本
 
-包装脚本优先使用 `luajit`，其次使用 `lua`；两者都不存在时以状态 `5` 退出。未设置任何可选环境变量时，它会直接 `exec` Lua 工具，不会调用 `timeout`、`gtimeout` 或 `tee`。
+包装脚本优先使用 `luajit`，其次使用 `lua`；两者都不存在时以状态 `5` 退出。未设置任何可选控制时，它会直接 `exec` Lua 工具，不会调用 `timeout`、`gtimeout`、`tee` 或 `mktemp`。
 
 macOS 上可能没有 `timeout`。Coreutils 提供 `gtimeout`，也可能通过 `libexec/gnubin` 暴露 `timeout`。请检查 `command -v timeout` 和 `command -v gtimeout`；安装任何内容前必须先获得批准。
 
@@ -81,7 +82,26 @@ GH_ACTIONS_MONITOR_LOG=.tmp/logs/monitor_00.txt \
   gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200
 ```
 
-两个变量可以同时设置。请求的可选工具不可用属于错误；包装脚本不会静默忽略请求。
+要安全地全局 opt-in，请设置 `GH_ACTIONS_MONITOR_LOG_DIR`。未设置 `GH_ACTIONS_MONITOR_LOG` 时，包装脚本会创建目录，并使用 `mktemp` 为每次调用分配唯一文件，因此并发运行不会共用写入者。显式设置的 `GH_ACTIONS_MONITOR_LOG` 优先。
+
+```sh
+GH_ACTIONS_MONITOR_LOG_DIR=.tmp/logs/gh-actions-monitor \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200
+```
+
+超时控制可以与两种日志模式中的任意一种组合使用。请求的可选工具不可用属于错误；包装脚本不会静默忽略请求。
+
+## 渐进式披露
+
+先使用按命令 opt-in。提出全局默认值之前，请使用 `command -v` 检查工具可用性，说明外部超时可能终止合法的长运行、日志可能包含仓库或运行元数据，并在编辑 shell 配置或安装任何内容前请求批准。
+
+获得批准后，zsh 默认值为：
+
+```zsh
+export PATH="$HOME/.config/opencode/skills/gh-actions-monitor/gh-actions-monitor:$PATH"
+export GH_ACTIONS_MONITOR_TIMEOUT=1800
+export GH_ACTIONS_MONITOR_LOG_DIR="$HOME/.local/state/gh-actions-monitor"
+```
 
 ## 原始 Lua 逃生通道
 
@@ -135,9 +155,14 @@ luajit gh-actions-monitor/gh-actions-monitor.lua run RUN_ID --repo OWNER/REPO
 
 ## 日志模式
 
-将命令输出保存在已加入 gitignore 的 `.tmp/` 目录中。每条命令使用一个编号 clobber 文件，不要让两个写入者共用一个文件。
+将命令输出保存在已加入 gitignore 的 `.tmp/` 目录中。对于重复或全局使用，让包装脚本为每次调用分配唯一文件：
 
-包装脚本的内置日志可保留被监控命令的退出状态，无需 `pipefail`：
+```sh
+GH_ACTIONS_MONITOR_LOG_DIR=.tmp/logs/gh-actions-monitor \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200
+```
+
+需要有意指定单命令文件名时，使用 `GH_ACTIONS_MONITOR_LOG`：
 
 ```sh
 mkdir -p .tmp/logs/$(date +%Y%m%d_%H%M%S)

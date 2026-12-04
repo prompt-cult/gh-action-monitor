@@ -24,8 +24,9 @@ fi
 
 timeout_seconds=${GH_ACTIONS_MONITOR_TIMEOUT-}
 log_path=${GH_ACTIONS_MONITOR_LOG-}
+log_dir=${GH_ACTIONS_MONITOR_LOG_DIR-}
 
-if [ -z "$timeout_seconds" ] && [ -z "$log_path" ]; then
+if [ -z "$timeout_seconds" ] && [ -z "$log_path" ] && [ -z "$log_dir" ]; then
   exec "$lua" "$tool" "$@"
 fi
 
@@ -41,11 +42,32 @@ if [ -n "$timeout_seconds" ]; then
   fi
 fi
 
-if [ -n "$log_path" ]; then
+if [ -n "$log_path" ] || [ -n "$log_dir" ]; then
   if ! command -v tee >/dev/null 2>&1; then
-    printf '%s\n' 'gh-actions-monitor: GH_ACTIONS_MONITOR_LOG requires tee' >&2
+    printf '%s\n' 'gh-actions-monitor: GH_ACTIONS_MONITOR_LOG or GH_ACTIONS_MONITOR_LOG_DIR requires tee' >&2
     exit 5
   fi
+fi
+
+if [ -z "$log_path" ] && [ -n "$log_dir" ]; then
+  case $log_dir in
+    -*) log_dir=./$log_dir ;;
+  esac
+  if ! command -v mktemp >/dev/null 2>&1; then
+    printf '%s\n' 'gh-actions-monitor: GH_ACTIONS_MONITOR_LOG_DIR requires mktemp' >&2
+    exit 5
+  fi
+  if ! (umask 077; mkdir -p "$log_dir"); then
+    printf '%s\n' "gh-actions-monitor: cannot create log directory: $log_dir" >&2
+    exit 5
+  fi
+  if ! log_path=$(mktemp "$log_dir/gh-actions-monitor.$$.XXXXXX"); then
+    printf '%s\n' "gh-actions-monitor: cannot create log file in: $log_dir" >&2
+    exit 5
+  fi
+fi
+
+if [ -n "$log_path" ]; then
   case $log_path in
     -*) log_path=./$log_path ;;
   esac
