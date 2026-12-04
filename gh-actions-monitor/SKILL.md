@@ -7,14 +7,20 @@ description: GitHub Actions run / PR-jobs monitoring and polling. Blocking poll 
 
 Use this when `gh ... --watch` is not trustworthy enough and you need a blocking poll loop that notices state changes quickly instead of sleeping through them.
 
-## Tool
+## Tools
+
+Preferred entry point:
+
+`gh-actions-monitor/gh-actions-monitor`
+
+Canonical implementation and raw-Lua escape hatch:
 
 `gh-actions-monitor/gh-actions-monitor.lua`
 
 Examples:
 
 ```sh
-gh-actions-monitor/gh-actions-monitor.lua run 26059219391 \
+gh-actions-monitor run 26059219391 \
   --repo livemorecapital/livemore-pricing-engine \
   --interval 15 \
   --soft-deadline 480 \
@@ -22,7 +28,7 @@ gh-actions-monitor/gh-actions-monitor.lua run 26059219391 \
 ```
 
 ```sh
-gh-actions-monitor/gh-actions-monitor.lua pr-checks 389 \
+gh-actions-monitor pr-checks 389 \
   --repo livemorecapital/livemore-pricing-engine \
   --interval 15 \
   --soft-deadline 480 \
@@ -36,7 +42,60 @@ Exit codes:
 - `2` monitored thing failed
 - `3` soft deadline exceeded while still pending
 - `4` hard timeout exceeded while still pending
-- `5` tool or `gh` error
+- `5` tool or `gh` error, missing required runtime, or unavailable requested wrapper dependency
+
+An external `timeout` or `gtimeout` passes through its own exit status, commonly `124` on expiry.
+
+## Dependencies
+
+Required:
+
+- `gh`
+- `jq`
+- LuaJIT, or `lua` for the Lua 5.1 API (LuaJIT is preferred)
+
+Optional:
+
+- `timeout` or `gtimeout`, only when `GH_ACTIONS_MONITOR_TIMEOUT` is set
+- `tee`, only when `GH_ACTIONS_MONITOR_LOG` is set
+- `actionlint`, for workflow validation
+- `shellcheck`, for wrapper linting
+
+The wrapper prefers `luajit`, falls back to `lua`, and otherwise exits with status `5`. With neither optional environment variable set, it `exec`s the Lua tool directly without invoking `timeout`, `gtimeout`, or `tee`.
+
+`timeout` may be absent on macOS. Coreutils provides `gtimeout`, and may expose `timeout` through `libexec/gnubin`. Check `command -v timeout` and `command -v gtimeout`; obtain approval before installing anything.
+
+## Wrapper controls
+
+Use an external timeout when a `gh` call may hang. This is separate from the tool's own `--timeout`:
+
+```sh
+GH_ACTIONS_MONITOR_TIMEOUT=1200 \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO
+```
+
+Use built-in logging to capture combined stdout/stderr while preserving the Lua tool's exit status:
+
+```sh
+GH_ACTIONS_MONITOR_LOG=.tmp/logs/monitor_00.txt \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200
+```
+
+Both variables may be set together. A requested but unavailable optional tool is an error; the wrapper does not silently ignore the request.
+
+## Raw Lua escape hatch
+
+Bypass wrapper detection and controls by invoking the canonical tool explicitly:
+
+```sh
+luajit gh-actions-monitor/gh-actions-monitor.lua run RUN_ID --repo OWNER/REPO
+```
+
+If the file is executable, this also works:
+
+```sh
+./gh-actions-monitor/gh-actions-monitor.lua run RUN_ID --repo OWNER/REPO
+```
 
 ## Operating tips
 
@@ -73,3 +132,35 @@ Exit codes:
 - Prefer one blocking monitor over repeated manual polling. Do not cancel an active run just to speed up iteration; wait for it to finish, then rerun only failed or cancelled jobs when appropriate.
 
 - Treat separately named workflows such as Build and Pages as separate validation lanes, not duplicate builds. Record the run ID, head SHA, and monitor log path in handovers so the next session can resume without guessing.
+
+## Logging pattern
+
+Keep command output in the gitignored `.tmp/` directory. Use one numbered clobber file per command and never give one file two writers.
+
+The wrapper's built-in logging preserves the monitored exit status without requiring `pipefail`:
+
+```sh
+mkdir -p .tmp/logs/$(date +%Y%m%d_%H%M%S)
+GH_ACTIONS_MONITOR_LOG=.tmp/logs/$(date +%Y%m%d_%H%M%S)/monitor_00.txt \
+  gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200
+```
+
+For a manual `tee` pipeline, enable `pipefail` so `tee` cannot mask the monitor's status.
+
+zsh:
+
+```zsh
+setopt pipefail
+gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200 2>&1 \
+  | tee .tmp/logs/monitor_00.txt
+```
+
+bash:
+
+```bash
+set -o pipefail
+gh-actions-monitor run RUN_ID --repo OWNER/REPO --timeout 1200 2>&1 \
+  | tee .tmp/logs/monitor_00.txt
+```
+
+Increment the suffix for each clobber file (`monitor_00.txt`, `monitor_01.txt`, and so on).
